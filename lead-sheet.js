@@ -22,9 +22,13 @@
  * outside the US, off-board titles, corporate scope), so nothing here widens
  * what the board publishes. It only widens which companies are read.
  *
- * Sources, newest first, from the public syndeo-jobsearch repo:
+ * Sources, newest first, from the syndeo-jobsearch repo:
  *   out/opco-jobs-all-YYYY-MM-DD.csv        OpCo tab, every open role
  *   output/YYYY-MM-DD/all_open_roles.csv    Master/PropTech tabs, every open role
+ *
+ * JOBSEARCH_TOKEN, a GitHub token with read access to syndeo-jobsearch, lets
+ * this keep working when that repo is private. Without it, or if GitHub turns it
+ * down, files are read without signing in, which only works on a public repo.
  *
  * Override either with a local path or URL for testing:
  *   LEADS_OPCO_CSV=... LEADS_PROPTECH_CSV=... node run.js --dry
@@ -107,17 +111,38 @@ function hubFor(source, segment) {
 
 /* ---- fetching ------------------------------------------------------------- */
 
+/** One request to the repo's contents API, with a token when there is one. */
+function callApi(path, accept, token) {
+  const headers = { Accept: accept };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return fetch(`${API}/${path}`, { headers, signal: AbortSignal.timeout(20000) });
+}
+
 async function fetchText(src) {
   if (!/^https?:/i.test(src)) return readFile(src, 'utf8');
+
+  // raw.githubusercontent.com only serves public repos to this caller. The API
+  // serves the same file from a private one. The token goes to the API alone,
+  // never to an override URL.
+  const token = process.env.JOBSEARCH_TOKEN;
+  if (token && src.startsWith(`${RAW}/`)) {
+    const res = await callApi(src.slice(RAW.length + 1), 'application/vnd.github.raw+json', token);
+    if (res.ok) return res.text();
+    console.warn(`leads     JOBSEARCH_TOKEN was refused (HTTP ${res.status}); trying without it`);
+  }
+
   const res = await fetch(src, { signal: AbortSignal.timeout(20000) });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${src}`);
   return res.text();
 }
 
 async function listDir(path) {
-  const headers = { Accept: 'application/vnd.github+json' };
-  if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-  const res = await fetch(`${API}/${path}`, { headers, signal: AbortSignal.timeout(20000) });
+  const accept = 'application/vnd.github+json';
+  let res = await callApi(path, accept, process.env.JOBSEARCH_TOKEN || process.env.GITHUB_TOKEN);
+  if (!res.ok && process.env.JOBSEARCH_TOKEN) {
+    console.warn(`leads     JOBSEARCH_TOKEN was refused (HTTP ${res.status}); trying without it`);
+    res = await callApi(path, accept, process.env.GITHUB_TOKEN);
+  }
   if (!res.ok) throw new Error(`GitHub listing of ${path}: HTTP ${res.status}`);
   const body = await res.json();
   return Array.isArray(body) ? body.map((e) => e.name) : [];
@@ -138,9 +163,8 @@ async function latestOpco() {
 async function latestProptech() {
   const dirs = (await listDir('output')).filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n)).sort().reverse();
   for (const d of dirs.slice(0, 4)) {
-    const url = `${RAW}/output/${d}/all_open_roles.csv`;
-    const res = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(15000) }).catch(() => null);
-    if (res?.ok) return { url, date: d };
+    const names = await listDir(`output/${d}`).catch(() => []);
+    if (names.includes('all_open_roles.csv')) return { url: `${RAW}/output/${d}/all_open_roles.csv`, date: d };
   }
   throw new Error('no recent output/*/all_open_roles.csv in syndeo-jobsearch');
 }
