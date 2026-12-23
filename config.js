@@ -140,7 +140,8 @@ export const COMPANIES = [
     careersUrl: "https://www.homeriver.com/careers",
     website: "https://www.homeriver.com",
     state: "Idaho", segment: "SFR Property Management",
-    verified: true, method: null, atsSlug: null, active: true,
+    verified: true, method: "adp", atsSlug: "eea42ed6-3dcf-47f3-b99b-29a304948b2b", active: true,
+    atsSite: "19000101_000001",
   },
   {
     id: "poplar-homes", name: "Poplar Homes", hub: "opco",
